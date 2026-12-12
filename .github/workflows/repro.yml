@@ -1,0 +1,38 @@
+name: repro
+
+# Reproduction for elizaOS/eliza: a wallet request's service tag is kept only in memory.
+# Run: pnpm gen for the pinned commit, then one test against the real plugin source.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Check out eliza at the pinned commit
+        run: |
+          git clone https://github.com/elizaOS/eliza.git eliza
+          cd eliza
+          git checkout 334fa822c88efa3b31202bbf18d382dac66abe47
+          git rev-parse HEAD
+      - name: Install
+        run: cd eliza && pnpm install --frozen-lockfile
+      - name: Generate the spec cores
+        run: cd eliza && pnpm gen
+      - name: Run the reproduction test
+        run: |
+          cp test/request-service-kept.test.ts eliza/packages/plugin-wallet/test/
+          cd eliza/packages/plugin-wallet
+          pnpm exec vitest run test/request-service-kept.test.ts
