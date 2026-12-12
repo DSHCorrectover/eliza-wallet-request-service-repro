@@ -78,7 +78,9 @@ test("a request asked for a service keeps it across a restart", async () => {
 
   const first = await open();
   const status = await Effect.runPromise(first.create());
-  const request = { family: "Evm" as const, recipient: evmRecipient, amount: "4", service: "paidapi" };
+  const evmAccount = status.accounts.find((account) => account.family === "evm")?.address ?? "";
+  if (evmAccount === "") throw new Error("the created wallet holds no EVM account");
+  const request = { family: "Evm" as const, account: evmAccount, recipient: evmRecipient, amount: "4", service: "paidapi" };
 
   const asked = await Effect.runPromise(first.ask(request, "AgentAsks"));
   console.log("1 ask(service=paidapi, 4 ETH) accepted as request", asked.request.id, "amount", asked.request.amount);
@@ -118,7 +120,7 @@ test("a request asked for a service keeps it across a restart", async () => {
 
   // Control C: the same amount with no service is refused at ask time, under the generic budget.
   try {
-    await Effect.runPromise(first.ask({ family: "Evm", recipient: evmRecipient, amount: "4" }, "AgentAsks"));
+    await Effect.runPromise(first.ask({ family: "Evm", account: evmAccount, recipient: evmRecipient, amount: "4" }, "AgentAsks"));
     console.log("9 control: ask without a service for 4 ETH accepted");
   } catch (error) {
     console.log("9 control: ask without a service for 4 ETH refused -", reasonOf(error));
