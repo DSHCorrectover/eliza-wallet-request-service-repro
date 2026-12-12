@@ -52,6 +52,15 @@ jobs:
         with:
           key: eliza-built-334fa822c88efa3b31202bbf18d382dac66abe47-v1
           path: eliza/_built.tar
+      - name: Show the generated predicates the test exercises
+        run: |
+          cd eliza/packages/plugin-wallet
+          echo "--- gen/wallet__custody.ts: walletServes / walletAccountHeld ---"
+          grep -n -A7 -E "export (const|function) (walletServes|walletAccountHeld)\b" gen/wallet__custody.ts | cut -c1-220 | head -40
+          echo "--- gen/wallet__custody.ts: Custody type ---"
+          grep -n -B2 -A10 -E "^(export )?(type|interface) Custody\b" gen/wallet__custody.ts | cut -c1-220 | head -30
+          echo "--- src/wallet.vibe: heldAccount ---"
+          grep -n -A12 "effect function heldAccount" src/wallet.vibe | cut -c1-220
       - name: Run the reproduction test
         run: |
           cp test/request-service-kept.test.ts eliza/packages/plugin-wallet/test/
