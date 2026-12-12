@@ -9,8 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
-import { expect, test, vi } from "vitest";
-import * as custodyRules from "../gen/wallet__custody.effect.vibe";
+import { expect, test } from "vitest";
 import { openWallet, type WalletHost } from "../src/wallet.vibe";
 
 const e18 = (n: number): string => (BigInt(n) * 10n ** 18n).toString();
@@ -99,7 +98,7 @@ test("a request asked for a service keeps it across a restart", async () => {
   const dir = await mkdtemp(join(tmpdir(), "wallet-request-service-"));
   const open = () => Effect.runPromise(Effect.provide(openWallet(hostOf(dir, rpcUrl)), NodeServices.layer));
   const ask = (wallet: Awaited<ReturnType<typeof open>>, service?: string) =>
-    Effect.runPromise(wallet.ask({ family: "Evm", recipient: evmRecipient, amount: "4", ...(service === undefined ? {} : { service }) }, "AgentAsks"));
+    Effect.runPromise(wallet.ask({ family: "EvmWallet" as const, recipient: evmRecipient, amount: "4", ...(service === undefined ? {} : { service }) }, "AgentAsks"));
   const review = (wallet: Awaited<ReturnType<typeof open>>, id: number) => Effect.runPromise(wallet.review(id));
   const list = (wallet: Awaited<ReturnType<typeof open>>) => Effect.runPromise(wallet.requests());
   const rows = (value: unknown) => JSON.stringify(value);
@@ -110,17 +109,12 @@ test("a request asked for a service keeps it across a restart", async () => {
 
   const evm = status.accounts.find((account) => account.family === "evm");
   await step("D status", () => Effect.runPromise(first.status()), (held) => JSON.stringify(held.accounts));
-  await step("D quote 1 ETH", () => Effect.runPromise(first.quote({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" })), (quoted) => "quoted");
-  await step("D ask 1 ETH, token empty", () => Effect.runPromise(first.ask({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+  await step("D quote 1 ETH", () => Effect.runPromise(first.quote({ family: "EvmWallet" as const, token: "", recipient: evmRecipient, amount: "1" })), (quoted) => "quoted");
+  await step("D ask 1 ETH, token empty", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
   if (evm !== undefined) {
-    await step("D ask 1 ETH, token empty, account from status", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
-    await step("D ask 1 ETH, token empty, account lower-cased", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address.toLowerCase(), token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+    await step("D ask 1 ETH, token empty, account from status", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, account: evm.address, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+    await step("D ask 1 ETH, token empty, account lower-cased", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, account: evm.address.toLowerCase(), token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
   }
-
-  const spy = vi.spyOn(custodyRules, "walletAccountHeld");
-  await Effect.runPromise(first.quote({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" })).catch(() => undefined);
-  note("D calls seen by walletAccountHeld", JSON.stringify(spy.mock.calls.map((call) => [call[0]?.held, call[0]?.on, call[0]?.evmAccount === "" ? "" : "set", call[1], call[2]?.slice(0, 12), call[3]])));
-  spy.mockRestore();
 
   const asked = await step("1 ask(service=paidapi, 4 ETH)", () => ask(first, "paidapi"), (made) => `request #${made.request.id}`);
   if (asked === undefined) throw new Error("the request could not be asked");
@@ -129,8 +123,8 @@ test("a request asked for a service keeps it across a restart", async () => {
   // A restart: the same state directory, opened again.
   const second = await open();
   await step("3 waiting requests after the restart", () => list(second), rows);
-  await step("4 budget left, paidapi", () => Effect.runPromise(second.spendRoom({ family: "Evm", service: "paidapi" })), (room) => JSON.stringify(room.remaining));
-  await step("5 budget left, default", () => Effect.runPromise(second.spendRoom({ family: "Evm" })), (room) => JSON.stringify(room.remaining));
+  await step("4 budget left, paidapi", () => Effect.runPromise(second.spendRoom({ family: "EvmWallet" as const, service: "paidapi" })), (room) => JSON.stringify(room.remaining));
+  await step("5 budget left, default", () => Effect.runPromise(second.spendRoom({ family: "EvmWallet" as const })), (room) => JSON.stringify(room.remaining));
   await step("6 review of the original request after the restart", () => review(second, asked.request.id), opened);
 
   // Control A: in the reopened wallet, a fresh request that names the service passes the budget.
