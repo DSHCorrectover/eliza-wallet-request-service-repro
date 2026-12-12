@@ -1,7 +1,9 @@
 // Reproduction: a request's service is not kept with it across a restart.
 // Rule: spec/wallet/requests.md, "A request waits with the exact terms it was asked with"
 //       spec/wallet/index.md, "The payment must fit each budget before it spends"
+// Every step is recorded, so one run shows the whole picture even where a step is refused.
 import { createServer } from "node:http";
+import { appendFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +14,31 @@ import { openWallet, type WalletHost } from "../src/wallet.vibe";
 
 const e18 = (n: number): string => (BigInt(n) * 10n ** 18n).toString();
 const evmRecipient = "0x000000000000000000000000000000000000b2b2";
+const logFile = process.env.REPRO_LOG ?? join(tmpdir(), "repro-steps.log");
+const results: Record<string, string> = {};
+
+function note(step: string, value: unknown): void {
+  const line = `${step}: ${typeof value === "string" ? value : JSON.stringify(value)}`;
+  appendFileSync(logFile, line + "\n");
+  results[step] = line;
+}
+
+// Runs a step and records either its result or the wallet's refusal, without stopping.
+async function step<T>(name: string, run: () => Promise<T>, show: (value: T) => string = (value) => JSON.stringify(value)): Promise<T | undefined> {
+  try {
+    const value = await run();
+    note(name, show(value));
+    return value;
+  } catch (error) {
+    note(name, `REFUSED ${reasonOf(error)}`);
+    return undefined;
+  }
+}
+
+const reasonOf = (error: unknown): string =>
+  typeof error === "object" && error !== null && "reason" in error && typeof error.reason === "string" ? error.reason : String(error).slice(0, 200);
+
+const opened = (review: { intentId: string }): string => (review.intentId === "" ? "not opened" : `opened intent ${review.intentId.slice(0, 16)}…`);
 
 async function stubRpc(): Promise<string> {
   const server = createServer((req, res) => {
@@ -49,10 +76,8 @@ function hostOf(dir: string, url: string): WalletHost {
     storageKey: new Uint8Array(32).fill(7),
     setting: (name) => {
       switch (name) {
-        case "WALLET_EVM_RPC_URL": return url;
-        case "WALLET_EVM_CHAIN_ID": return "1";
-        case "WALLET_SOLANA_RPC_URL": return url;
-        case "WALLET_SOLANA_CHAIN_ID": return "1";
+        case "WALLET_EVM_RPC_URL": case "WALLET_SOLANA_RPC_URL": return url;
+        case "WALLET_EVM_CHAIN_ID": case "WALLET_SOLANA_CHAIN_ID": return "1";
         // the generic per-service budget, which is what the "default" service gets
         case "WALLET_EVM_SERVICE_MAX_REQUEST_ATOMIC": return e18(2);
         case "WALLET_EVM_SERVICE_MAX_DAILY_ATOMIC": return e18(5);
@@ -68,63 +93,42 @@ function hostOf(dir: string, url: string): WalletHost {
   };
 }
 
-const reasonOf = (error: unknown): string =>
-  typeof error === "object" && error !== null && "reason" in error && typeof error.reason === "string" ? error.reason : String(error).slice(0, 200);
-
 test("a request asked for a service keeps it across a restart", async () => {
   const rpcUrl = await stubRpc();
   const dir = await mkdtemp(join(tmpdir(), "wallet-request-service-"));
   const open = () => Effect.runPromise(Effect.provide(openWallet(hostOf(dir, rpcUrl)), NodeServices.layer));
+  const ask = (wallet: Awaited<ReturnType<typeof open>>, service?: string) =>
+    Effect.runPromise(wallet.ask({ family: "Evm", recipient: evmRecipient, amount: "4", ...(service === undefined ? {} : { service }) }, "AgentAsks"));
+  const review = (wallet: Awaited<ReturnType<typeof open>>, id: number) => Effect.runPromise(wallet.review(id));
+  const list = (wallet: Awaited<ReturnType<typeof open>>) => Effect.runPromise(wallet.requests());
+  const rows = (value: unknown) => JSON.stringify(value);
 
   const first = await open();
-  const status = await Effect.runPromise(first.create());
-  const evmAccount = status.accounts.find((account) => account.family === "evm")?.address ?? "";
-  if (evmAccount === "") throw new Error("the created wallet holds no EVM account");
-  const request = { family: "Evm" as const, account: evmAccount, recipient: evmRecipient, amount: "4", service: "paidapi" };
+  const status = await step("0 create", () => Effect.runPromise(first.create()), (made) => JSON.stringify(made.accounts));
+  if (status === undefined) throw new Error("the wallet could not be created");
 
-  const asked = await Effect.runPromise(first.ask(request, "AgentAsks"));
-  console.log("1 ask(service=paidapi, 4 ETH) accepted as request", asked.request.id, "amount", asked.request.amount);
-  console.log("2 the listed waiting request:", JSON.stringify(await Effect.runPromise(first.requests())));
+  const asked = await step("1 ask(service=paidapi, 4 ETH)", () => ask(first, "paidapi"), (made) => `request #${made.request.id}`);
+  if (asked === undefined) throw new Error("the request could not be asked");
+  await step("2 waiting requests before the restart", () => list(first), rows);
 
   // A restart: the same state directory, opened again.
   const second = await open();
-  console.log("3 after restart, same waiting request:", JSON.stringify(await Effect.runPromise(second.requests())));
-  console.log("4 budget left under paidapi:", JSON.stringify((await Effect.runPromise(second.spendRoom({ family: "Evm", service: "paidapi" }))).remaining));
-  console.log("5 budget left under default:", JSON.stringify((await Effect.runPromise(second.spendRoom({ family: "Evm" }))).remaining));
+  await step("3 waiting requests after the restart", () => list(second), rows);
+  await step("4 budget left, paidapi", () => Effect.runPromise(second.spendRoom({ family: "Evm", service: "paidapi" })), (room) => JSON.stringify(room.remaining));
+  await step("5 budget left, default", () => Effect.runPromise(second.spendRoom({ family: "Evm" })), (room) => JSON.stringify(room.remaining));
+  await step("6 review of the original request after the restart", () => review(second, asked.request.id), opened);
 
-  let restarted = "";
-  try {
-    const review = await Effect.runPromise(second.review(asked.request.id));
-    console.log("6 review of the original request after restart: opened", review.intentId !== "");
-  } catch (error) {
-    restarted = reasonOf(error);
-    console.log("6 review of the original request after restart: refused -", restarted);
-  }
-
-  // Control A: in the same reopened wallet, a fresh request that names the service passes the budget.
-  const fresh = await Effect.runPromise(second.ask(request, "AgentAsks"));
-  try {
-    const review = await Effect.runPromise(second.review(fresh.request.id));
-    console.log("7 control: fresh request with the service, review after restart opened", review.intentId !== "");
-  } catch (error) {
-    console.log("7 control: fresh request with the service, review after restart refused -", reasonOf(error));
-  }
+  // Control A: in the reopened wallet, a fresh request that names the service passes the budget.
+  const fresh = await step("7 ask again with the service, after the restart", () => ask(second, "paidapi"), (made) => `request #${made.request.id}`);
+  if (fresh !== undefined) await step("8 review of the fresh request", () => review(second, fresh.request.id), opened);
 
   // Control B: the wallet that was never restarted reviews the original request.
-  try {
-    const review = await Effect.runPromise(first.review(asked.request.id));
-    console.log("8 control: original request reviewed without a restart: opened", review.intentId !== "");
-  } catch (error) {
-    console.log("8 control: original request reviewed without a restart: refused -", reasonOf(error));
-  }
+  await step("9 review of the original request without a restart", () => review(first, asked.request.id), opened);
 
-  // Control C: the same amount with no service is refused at ask time, under the generic budget.
-  try {
-    await Effect.runPromise(first.ask({ family: "Evm", account: evmAccount, recipient: evmRecipient, amount: "4" }, "AgentAsks"));
-    console.log("9 control: ask without a service for 4 ETH accepted");
-  } catch (error) {
-    console.log("9 control: ask without a service for 4 ETH refused -", reasonOf(error));
-  }
+  // Control C: a request with no service, for the same amount, is reviewed against the generic budget.
+  const plain = await step("10 ask with no service, 4 ETH", () => ask(first), (made) => `request #${made.request.id}`);
+  if (plain !== undefined) await step("11 review of the no-service request", () => review(first, plain.request.id), opened);
 
-  expect(restarted).toContain("spend limits");
+  console.log(results["6 review of the original request after the restart"]);
+  expect(results["6 review of the original request after the restart"]).toContain("spend limits");
 }, 60_000);
