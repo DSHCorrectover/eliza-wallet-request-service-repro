@@ -39,7 +39,8 @@ jobs:
           path: eliza/_built.tar
       - name: Generate the spec cores and build upstream packages (first run only)
         run: |
-          if [ -f _built.tar ]; then tar -xf _built.tar -C . && echo "restored"; else
+          cd eliza
+          if [ -f _built.tar ]; then tar -xf _built.tar -C .. && echo "restored"; else
             pnpm gen
             pnpm -r --filter "@elizaos/plugin-wallet..." run build
             tar -cf _built.tar --exclude=node_modules --exclude=.git --exclude=_built.tar --exclude=.spec-cache -C .. eliza
