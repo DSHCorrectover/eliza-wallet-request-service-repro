@@ -107,6 +107,15 @@ test("a request asked for a service keeps it across a restart", async () => {
   const status = await step("0 create", () => Effect.runPromise(first.create()), (made) => JSON.stringify(made.accounts));
   if (status === undefined) throw new Error("the wallet could not be created");
 
+  const evm = status.accounts.find((account) => account.family === "evm");
+  await step("D status", () => Effect.runPromise(first.status()), (held) => JSON.stringify(held.accounts));
+  await step("D quote 1 ETH", () => Effect.runPromise(first.quote({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" })), (quoted) => "quoted");
+  await step("D ask 1 ETH, token empty", () => Effect.runPromise(first.ask({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+  if (evm !== undefined) {
+    await step("D ask 1 ETH, token empty, account from status", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+    await step("D ask 1 ETH, token empty, account lower-cased", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address.toLowerCase(), token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
+  }
+
   const asked = await step("1 ask(service=paidapi, 4 ETH)", () => ask(first, "paidapi"), (made) => `request #${made.request.id}`);
   if (asked === undefined) throw new Error("the request could not be asked");
   await step("2 waiting requests before the restart", () => list(first), rows);
