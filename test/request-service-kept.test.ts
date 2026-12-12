@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect } from "effect";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import * as custodyRules from "../gen/wallet__custody.effect.vibe";
 import { openWallet, type WalletHost } from "../src/wallet.vibe";
 
 const e18 = (n: number): string => (BigInt(n) * 10n ** 18n).toString();
@@ -115,6 +116,11 @@ test("a request asked for a service keeps it across a restart", async () => {
     await step("D ask 1 ETH, token empty, account from status", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
     await step("D ask 1 ETH, token empty, account lower-cased", () => Effect.runPromise(first.ask({ family: "Evm", account: evm.address.toLowerCase(), token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
   }
+
+  const spy = vi.spyOn(custodyRules, "walletAccountHeld");
+  await Effect.runPromise(first.quote({ family: "Evm", token: "", recipient: evmRecipient, amount: "1" })).catch(() => undefined);
+  note("D calls seen by walletAccountHeld", JSON.stringify(spy.mock.calls.map((call) => [call[0]?.held, call[0]?.on, call[0]?.evmAccount === "" ? "" : "set", call[1], call[2]?.slice(0, 12), call[3]])));
+  spy.mockRestore();
 
   const asked = await step("1 ask(service=paidapi, 4 ETH)", () => ask(first, "paidapi"), (made) => `request #${made.request.id}`);
   if (asked === undefined) throw new Error("the request could not be asked");
