@@ -31,6 +31,8 @@ jobs:
         run: cd eliza && pnpm install --frozen-lockfile
       - name: Generate the spec cores
         run: cd eliza && pnpm gen
+      - name: Build the workspace packages the wallet plugin imports
+        run: cd eliza && pnpm -r --filter "@elizaos/plugin-wallet..." run build
       - name: Run the reproduction test
         run: |
           cp test/request-service-kept.test.ts eliza/packages/plugin-wallet/test/
