@@ -29,6 +29,7 @@ async function stubRpc(): Promise<string> {
         case "eth_estimateGas": result = "0x5208"; break;
         case "eth_blockNumber": result = "0x1"; break;
         case "eth_getTransactionCount": result = "0x0"; break;
+        case "getGenesisHash": result = "1"; break;
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
@@ -50,6 +51,8 @@ function hostOf(dir: string, url: string): WalletHost {
       switch (name) {
         case "WALLET_EVM_RPC_URL": return url;
         case "WALLET_EVM_CHAIN_ID": return "1";
+        case "WALLET_SOLANA_RPC_URL": return url;
+        case "WALLET_SOLANA_CHAIN_ID": return "1";
         // the generic per-service budget, which is what the "default" service gets
         case "WALLET_EVM_SERVICE_MAX_REQUEST_ATOMIC": return e18(2);
         case "WALLET_EVM_SERVICE_MAX_DAILY_ATOMIC": return e18(5);
