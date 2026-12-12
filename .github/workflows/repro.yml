@@ -28,7 +28,9 @@ jobs:
           git checkout 334fa822c88efa3b31202bbf18d382dac66abe47
           git rev-parse HEAD
       - name: Install
-        run: cd eliza && pnpm install --frozen-lockfile
+        run: cd eliza && pnpm install --frozen-lockfile --ignore-scripts
+        # --ignore-scripts skips the repository's own full verification on install (the prepare script);
+        # nothing in this reproduction depends on it.
       - name: Generate the spec cores
         run: cd eliza && pnpm gen
       - name: Build the workspace packages the wallet plugin imports
@@ -37,4 +39,7 @@ jobs:
         run: |
           cp test/request-service-kept.test.ts eliza/packages/plugin-wallet/test/
           cd eliza/packages/plugin-wallet
-          pnpm exec vitest run test/request-service-kept.test.ts
+          log="$RUNNER_TEMP/repro-steps.log"
+          REPRO_LOG="$log" pnpm exec vitest run test/request-service-kept.test.ts && code=0 || code=$?
+          echo "--- recorded steps ---"; cat "$log" 2>/dev/null
+          exit $code
