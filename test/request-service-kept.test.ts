@@ -56,6 +56,7 @@ async function stubRpc(): Promise<string> {
         case "eth_estimateGas": result = "0x5208"; break;
         case "eth_blockNumber": result = "0x1"; break;
         case "eth_getTransactionCount": result = "0x0"; break;
+        case "eth_getBlockByNumber": result = { number: "0x1", baseFeePerGas: "0x1" }; break;
         case "getGenesisHash": result = "1"; break;
       }
       res.writeHead(200, { "content-type": "application/json" });
@@ -98,7 +99,7 @@ test("a request asked for a service keeps it across a restart", async () => {
   const dir = await mkdtemp(join(tmpdir(), "wallet-request-service-"));
   const open = () => Effect.runPromise(Effect.provide(openWallet(hostOf(dir, rpcUrl)), NodeServices.layer));
   const ask = (wallet: Awaited<ReturnType<typeof open>>, service?: string) =>
-    Effect.runPromise(wallet.ask({ family: "EvmWallet" as const, recipient: evmRecipient, amount: "4", ...(service === undefined ? {} : { service }) }, "AgentAsks"));
+    Effect.runPromise(wallet.ask({ family: "EvmWallet" as const, token: "", recipient: evmRecipient, amount: "4", ...(service === undefined ? {} : { service }) }, "AgentAsks"));
   const review = (wallet: Awaited<ReturnType<typeof open>>, id: number) => Effect.runPromise(wallet.review(id));
   const list = (wallet: Awaited<ReturnType<typeof open>>) => Effect.runPromise(wallet.requests());
   const rows = (value: unknown) => JSON.stringify(value);
@@ -106,15 +107,6 @@ test("a request asked for a service keeps it across a restart", async () => {
   const first = await open();
   const status = await step("0 create", () => Effect.runPromise(first.create()), (made) => JSON.stringify(made.accounts));
   if (status === undefined) throw new Error("the wallet could not be created");
-
-  const evm = status.accounts.find((account) => account.family === "evm");
-  await step("D status", () => Effect.runPromise(first.status()), (held) => JSON.stringify(held.accounts));
-  await step("D quote 1 ETH", () => Effect.runPromise(first.quote({ family: "EvmWallet" as const, token: "", recipient: evmRecipient, amount: "1" })), (quoted) => "quoted");
-  await step("D ask 1 ETH, token empty", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
-  if (evm !== undefined) {
-    await step("D ask 1 ETH, token empty, account from status", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, account: evm.address, token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
-    await step("D ask 1 ETH, token empty, account lower-cased", () => Effect.runPromise(first.ask({ family: "EvmWallet" as const, account: evm.address.toLowerCase(), token: "", recipient: evmRecipient, amount: "1" }, "OwnerAsks")), (made) => `request #${made.request.id}`);
-  }
 
   const asked = await step("1 ask(service=paidapi, 4 ETH)", () => ask(first, "paidapi"), (made) => `request #${made.request.id}`);
   if (asked === undefined) throw new Error("the request could not be asked");
